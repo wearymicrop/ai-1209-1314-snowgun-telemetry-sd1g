@@ -26,6 +26,17 @@
         "marginal_wb_low": -2.5,
         "marginal_wb_high": -0.5,
         "max_marginal_freeze": 0.22
+      },
+      "extreme_governance": {
+        "enabled": true,
+        "strategy": "retain_and_winsorize_physical_envelope",
+        "rationale": "保留全部有效造雪枪以避免漏掉真实严苛工况，仅将超出物理包络的量级尖峰确定性缩尾到边界，抑制极端读数导致的排序波动；裁决与 batch_span 和到达顺序无关。",
+        "bounds": {
+          "wetbulb_c": [-45.0, 6.0],
+          "water_air_ratio": [0.02, 2.5],
+          "nucleator_mm": [0.4, 4.5],
+          "plume_throw_m": [4.0, 90.0]
+        }
       }
     },
     "alpine-gen2": {
@@ -53,6 +64,17 @@
         "marginal_wb_low": -2.2,
         "marginal_wb_high": -0.4,
         "max_marginal_freeze": 0.18
+      },
+      "extreme_governance": {
+        "enabled": true,
+        "strategy": "retain_and_winsorize_physical_envelope",
+        "rationale": "保留全部有效造雪枪以避免漏掉真实严苛工况，仅将超出物理包络的量级尖峰确定性缩尾到边界，抑制极端读数导致的排序波动；裁决与 batch_span 和到达顺序无关。",
+        "bounds": {
+          "wetbulb_c": [-45.0, 6.0],
+          "water_air_ratio": [0.02, 2.5],
+          "nucleator_mm": [0.4, 4.5],
+          "plume_throw_m": [4.0, 90.0]
+        }
       }
     }
   }

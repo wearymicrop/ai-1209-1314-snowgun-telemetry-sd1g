@@ -193,12 +193,28 @@ class ResortStateStore:
                     f"Snapshot epoch mismatch for {snap.policy_gen}: expected={expected_epoch}, active={top_epoch}"
                 )
 
+            # A rollback rewinds newer ACTIVE rows to REWOUND but keeps their primary key.
+            # Re-running the same canonical stream after such a rewind reaches the same
+            # epoch/hash key; disambiguate the new committed row instead of colliding.
+            snap_key = snap.snap_key
+            if cur.execute(
+                "SELECT 1 FROM opt_weight_snapshots WHERE snap_key = ?", (snap_key,)
+            ).fetchone() is not None:
+                candidate = f"{snap_key}-rewind2"
+                attempt = 2
+                while cur.execute(
+                    "SELECT 1 FROM opt_weight_snapshots WHERE snap_key = ?", (candidate,)
+                ).fetchone() is not None:
+                    attempt += 1
+                    candidate = f"{snap_key}-rewind{attempt}"
+                snap_key = candidate
+
             cur.execute(
                 "INSERT INTO opt_weight_snapshots "
                 "(snap_key, policy_gen, epoch_seq, sample_total, ticks_blob, floats_blob, state_label) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
-                    snap.snap_key,
+                    snap_key,
                     snap.policy_gen,
                     snap.epoch_seq,
                     snap.sample_total,
@@ -209,17 +225,17 @@ class ResortStateStore:
             )
             cur.execute(
                 "INSERT INTO opt_replay_keys (idem_key, snap_key, policy_gen, stream_hash) VALUES (?, ?, ?, ?)",
-                (idem_key, snap.snap_key, snap.policy_gen, stream_hash),
+                (idem_key, snap_key, snap.policy_gen, stream_hash),
             )
             cur.execute(
                 "INSERT INTO opt_event_log (policy_gen, event_kind, payload_blob) VALUES (?, ?, ?)",
                 (
                     snap.policy_gen,
                     "SNAPSHOT_SAVED",
-                    json.dumps({"snap_key": snap.snap_key, "epoch": snap.epoch_seq, "idem_key": idem_key}),
+                    json.dumps({"snap_key": snap_key, "epoch": snap.epoch_seq, "idem_key": idem_key}),
                 ),
             )
-        return ReplayReceipt(idem_key, snap.snap_key, snap.policy_gen, stream_hash, was_cached=False)
+        return ReplayReceipt(idem_key, snap_key, snap.policy_gen, stream_hash, was_cached=False)
 
     def current_snapshot(self, policy_gen: str) -> WeightSnapshot | None:
         row = self._db.execute(
@@ -283,6 +299,14 @@ class ResortStateStore:
             cur.execute(
                 "INSERT INTO opt_event_log (policy_gen, event_kind, payload_blob) VALUES (?, ?, ?)",
                 (alert.policy_gen, "FROZEN_ZONE", json.dumps({"zone": alert.piste_zone, "tag": alert.alert_tag})),
+            )
+
+    def record_event(self, policy_gen: str, event_kind: str, payload: dict[str, Any]) -> None:
+        """Append a generic auditable event (e.g. extreme-value governance decisions)."""
+        with self._write_tx() as cur:
+            cur.execute(
+                "INSERT INTO opt_event_log (policy_gen, event_kind, payload_blob) VALUES (?, ?, ?)",
+                (policy_gen, event_kind, json.dumps(payload, sort_keys=True, ensure_ascii=False)),
             )
 
     def fetch_frozen_zones(self, policy_gen: str) -> list[FrozenZoneAlert]:

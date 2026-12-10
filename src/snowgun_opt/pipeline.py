@@ -17,7 +17,10 @@ from snowgun_opt.resort_store import (
 )
 from snowgun_opt.slope_intake import SlopeTelemetryIntake
 from snowgun_opt.spray_accum import SprayGradientAccumulator
-from snowgun_opt.wetbulb_scale import WetbulbFeatureScaler
+from snowgun_opt.wetbulb_scale import (
+    ExtremeValueGovernor,
+    WetbulbFeatureScaler,
+)
 
 
 def _assets_root() -> Path:
@@ -104,17 +107,33 @@ class SnowgunOptimizationEngine:
         gen = self._active_gen
         intake = SlopeTelemetryIntake.from_generation(gen)
         scaler = WetbulbFeatureScaler.from_generation(gen)
+        governor = ExtremeValueGovernor.from_generation(gen)
         reducer = FixedPointNozzleReducer.from_ticks(gen.policy_gen, self._accum.state_view().coeff_ticks)
         guard = IceGuardScreen.from_generation(gen)
         reconciler = ConfigReconciler(gen)
 
-        chunks = intake.split_chunks(telemetry_items, batch_span=batch_span, tag_prefix="opt")
+        # Canonicalize exactly once: newest valid retest wins and the canonical stream is
+        # then sliced into micro-batches. Hashing the same canonical rows keeps the idempotency
+        # key bound to the effective input and makes span/order partitioning irrelevant.
         whole = intake.normalize_stream(telemetry_items, chunk_label="hash-view")
         stream_hash = intake.stream_digest(whole)
+        chunks = intake.partition_chunk(whole, batch_span=batch_span, tag_prefix="opt")
         key = idem_key or f"{gen.policy_gen}:{stream_hash[:16]}"
 
+        # Extreme-reading trade-off: retain every gun, winsorize policy-envelope breaches
+        # on the canonical rows before moment estimation. Deterministic per generation
+        # constants => identical governed features for any batch span or arrival order.
+        governance = governor.govern_chunks(chunks)
+
         moments = scaler.fit_stream_moments(chunks)
+        imputation = scaler.imputation_summary(moments)
         scaled_batches = [scaler.scale_chunk(ch, moments) for ch in chunks]
+        feature_index: dict[tuple[str, str], Any] = {}
+        for batch in scaled_batches:
+            for vec in batch.vectors:
+                if vec.operational:
+                    feature_index[(vec.piste_zone, vec.gun_tag)] = vec
+        governed_by_gun = governance.governed_axes_by_gun
         reduced = reducer.reduce_stream(scaled_batches)
         guarded = guard.screen_reduction(reduced, self._accum.state_view())
 
@@ -146,9 +165,43 @@ class SnowgunOptimizationEngine:
         else:
             for alert in guarded.alerts:
                 self._store.record_frozen_zone(alert)
+            if governance.adjusted_total > 0:
+                self._store.record_event(
+                    gen.policy_gen,
+                    "EXTREME_VALUE_GOVERNED",
+                    governance.event_summary(),
+                )
             committed_floats = step.updated_floats
 
         recon = reconciler.reconcile_guard_step(reduced, guarded)
+        fallback_by_axis = imputation.get("fallback_values", {})
+        fallback_axes = {
+            axis
+            for axis, detail in imputation.get("axes", {}).items()
+            if detail.get("status") == "policy_fallback"
+        }
+        top_configs: list[dict[str, Any]] = []
+        for item in guarded.ranked_configs:
+            vec = feature_index.get((item.piste_zone, item.gun_tag))
+            imputed_axes = list(vec.imputed_axes) if vec is not None else []
+            imputed_values = {
+                axis: float(fallback_by_axis[axis])
+                for axis in imputed_axes
+                if axis in fallback_axes and axis in fallback_by_axis
+            }
+            top_configs.append(
+                {
+                    "rank": item.final_rank,
+                    "gun_tag": item.gun_tag,
+                    "piste_zone": item.piste_zone,
+                    "effective_score": round(item.effective_score, 8),
+                    "tag_status": item.tag_status,
+                    "wetbulb_c": item.raw_wetbulb_c,
+                    "imputed_axes": imputed_axes,
+                    "imputed_values": imputed_values,
+                    "governed_axes": governed_by_gun.get((item.piste_zone, item.gun_tag), []),
+                }
+            )
         return {
             "policy_gen": gen.policy_gen,
             "idem_key": receipt.idem_key,
@@ -158,19 +211,11 @@ class SnowgunOptimizationEngine:
             "idle_skipped": reduced.idle_skipped,
             "mean_score": round(reduced.mean_score_float, 8),
             "marginal_shielded": guarded.marginal_shielded_total,
+            "imputation": imputation,
+            "feature_governance": governance.to_dict(),
             "updated_coeffs": {k: round(v, 8) for k, v in committed_floats.items()},
             "reconciliation": asdict(recon),
-            "top_configs": [
-                {
-                    "rank": item.final_rank,
-                    "gun_tag": item.gun_tag,
-                    "piste_zone": item.piste_zone,
-                    "effective_score": round(item.effective_score, 8),
-                    "tag_status": item.tag_status,
-                    "wetbulb_c": item.raw_wetbulb_c,
-                }
-                for item in guarded.ranked_configs
-            ],
+            "top_configs": top_configs,
         }
 
     def rollback_epoch(self, target_epoch: int, reason_note: str = "operator_rewind") -> dict[str, Any]:

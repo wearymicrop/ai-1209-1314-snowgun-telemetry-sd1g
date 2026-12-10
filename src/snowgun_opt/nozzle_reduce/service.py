@@ -136,9 +136,33 @@ class FixedPointNozzleReducer:
         return self._finalize(items, shards, idle_skipped)
 
     def reduce_stream(self, batches: Iterable[ScaledNozzleBatch]) -> NozzleReductionOutput:
-        """Associatively reduce an arbitrary sequence of micro-batches."""
-        partials = [self.reduce_batch(b) for b in batches]
-        if not partials:
+        """Associatively reduce an arbitrary sequence of micro-batches.
+
+        Shard aggregates are folded with exact integer addition while per-gun items are
+        collected and ranked exactly once at the end. Re-ranking the growing merged item
+        list after every chunk would be O(N * C * log N) (and churn O(C) intermediate
+        result objects); this fold is O(N log N) overall and is identical under any
+        partition or order because every merge is integer-additive and the final ranking
+        uses the canonical tiebreak.
+        """
+        merged_shards: dict[str, PisteZoneShard] = {}
+        all_items: list[NozzleRankItem] = []
+        idle_skipped = 0
+        batch_seen = False
+
+        for batch in batches:
+            partial = self.reduce_batch(batch)
+            batch_seen = True
+            idle_skipped += partial.idle_skipped
+            all_items.extend(partial.ordered_nozzles)
+            for zone, shard in partial.zone_shards.items():
+                existing = merged_shards.get(zone)
+                if existing is None:
+                    merged_shards[zone] = self._clone_shard(shard)
+                else:
+                    merged_shards[zone] = self.merge_zone_shards(existing, shard)
+
+        if not batch_seen:
             return NozzleReductionOutput(
                 policy_gen=self._policy_gen,
                 active_total=0,
@@ -149,10 +173,7 @@ class FixedPointNozzleReducer:
                 ordered_nozzles=[],
                 zone_shards={},
             )
-        acc = partials[0]
-        for nxt in partials[1:]:
-            acc = self.merge_outputs(acc, nxt)
-        return acc
+        return self._finalize(all_items, merged_shards, idle_skipped)
 
     def merge_outputs(self, first: NozzleReductionOutput, second: NozzleReductionOutput) -> NozzleReductionOutput:
         """Merge two fixed-point reduction outputs via exact integer addition."""

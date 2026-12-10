@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import Iterable
+from typing import Any, Iterable
 
 from snowgun_opt.resort_store.contracts import PolicyGeneration
 from snowgun_opt.slope_intake.contracts import GunTelemetryRow, MaskedSlopeChunk
@@ -174,6 +174,10 @@ class WetbulbFeatureScaler:
             raise ValueError(f"Chunk generation {chunk.policy_gen} != scaler {self._spec.policy_gen}")
         boxes = moment_boxes if moment_boxes is not None else self.fit_chunk_moments(chunk)
         vectors: list[ScaledNozzleVec] = []
+        # An axis is "fully missing for the batch" only when no operational row has a
+        # valid observation in the moment box. Constant-but-observed axes (flat_axis with
+        # sample_n > 0) keep their zero-variance zero-tick treatment and are NOT imputed.
+        fully_missing_axes = {axis for axis in NOZZLE_AXES if boxes[axis].sample_n == 0}
 
         for row in chunk.rows:
             if not row.operational:
@@ -188,6 +192,9 @@ class WetbulbFeatureScaler:
                 box = boxes[axis]
                 if self.is_missing_marker(raw_val):
                     imputed.append(axis)
+                    # Whole-batch absence is resolved with the active policy fallback by
+                    # the engine-facing imputation summary; in z-space the policy center
+                    # is the neutral point (no batch variance), hence zero ticks.
                     z_ticks[axis] = 0
                     z_floats[axis] = 0.0
                     continue
@@ -199,7 +206,13 @@ class WetbulbFeatureScaler:
                 z_ticks[axis] = ticks
                 z_floats[axis] = ticks / SCALE_TICKS
 
-            wb_clean = None if self.is_missing_marker(row.wetbulb_c) else float(row.wetbulb_c)  # type: ignore[arg-type]
+            if self.is_missing_marker(row.wetbulb_c):
+                if "wetbulb_c" in fully_missing_axes:
+                    wb_clean: float | None = float(self._spec.fallback_means.get("wetbulb_c", 0.0))
+                else:
+                    wb_clean = None
+            else:
+                wb_clean = float(row.wetbulb_c)  # type: ignore[arg-type]
             vectors.append(
                 ScaledNozzleVec(
                     gun_tag=row.gun_tag,
@@ -220,6 +233,34 @@ class WetbulbFeatureScaler:
             vectors=vectors,
             moment_boxes=boxes,
         )
+
+    def imputation_summary(self, moment_boxes: dict[str, AxisMomentBox]) -> dict[str, Any]:
+        """Describe whole-batch missing axes and the effective policy fallback used."""
+        axes: dict[str, dict[str, Any]] = {}
+        fully_missing: list[str] = []
+        for axis in NOZZLE_AXES:
+            box = moment_boxes[axis]
+            fallback = float(self._spec.fallback_means.get(axis, 0.0))
+            if box.sample_n == 0:
+                fully_missing.append(axis)
+                axes[axis] = {
+                    "status": "policy_fallback",
+                    "observed_n": 0,
+                    "fallback_mean": fallback,
+                }
+            else:
+                axes[axis] = {
+                    "status": "observed",
+                    "observed_n": box.sample_n,
+                    "fallback_mean": fallback,
+                }
+        return {
+            "policy_gen": self._spec.policy_gen,
+            "strategy": "active_policy_fallback",
+            "fully_missing_axes": fully_missing,
+            "fallback_values": {axis: float(self._spec.fallback_means.get(axis, 0.0)) for axis in NOZZLE_AXES},
+            "axes": axes,
+        }
 
     @staticmethod
     def _compute_z_ticks(raw_val: float, box: AxisMomentBox) -> int:

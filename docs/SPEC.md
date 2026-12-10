@@ -49,3 +49,14 @@
 1. 五态模式（`single`、`micro`、`full`、`permuted`、`idle_padded`）的排序序列、总评分刻度与更新后系数刻度偏差均为 `0` tick。
 2. 同分喷嘴构型严格按 `(piste_zone ASC, gun_tag ASC)` 确定性裁决。
 3. 任意停枪空位或未来时间戳样本对统计分母、得分和梯度分子的贡献严格为 `0`。
+4. 同一 `(piste_zone, gun_tag)` 存在多条窗口内复测时，排位入口只采用 `sample_ts` 最新的有效复测；选择结果与输入到达顺序、`batch_span` 无关，落选复测以 `DUPLICATE_GUN` 掩码留存并计入 `duplicate_total`。
+5. 任一特征轴整批无有效观测时，按当前生效策略代次的 `fallback_means` 补值（响应 `imputation` 块可审计）；策略代次切换或 `rollback` 后，后续出榜与补值一律按恢复后的配置计算。
+6. 极端读数治理遵循“枪位全保留、包络内照实、越界确定性缩尾”：`feature_governance.dropped_guns` 恒为 `0`，调整计数、逐轴统计、审计样本与 `rationale` 在响应中给出；治理结果同样满足分批/乱序一致。
+7. 相同输入以任意 `batch_span` 分批或整批运行（含乱序），`top_configs` 的名次/标签/分数与 `updated_coeffs` 完全一致；`reduce_stream` 不得随微批数量产生二次复杂度退化。
+
+## 6. `/api/nozzle/rank` 响应扩展字段（硬化后）
+
+在既有 `top_configs`（每项新增 `imputed_axes`、`imputed_values`、`governed_axes`）之外，响应新增：
+
+- `imputation`：`{policy_gen, strategy, fully_missing_axes[], fallback_values{axis}, axes{axis:{status, observed_n, fallback_mean}}}`。
+- `feature_governance`：`{enabled, strategy, decision, rationale, adjusted_total, retained_guns, dropped_guns, axes{axis:{observed_n, adjusted_n, lower, upper}}, adjustments[<=100 条审计样本], adjustments_truncated}`。
