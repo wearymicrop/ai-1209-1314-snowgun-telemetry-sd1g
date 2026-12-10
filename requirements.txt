@@ -1,0 +1,3 @@
+# Pure Python 3.11 standard library runtime (no third-party packages).
+# All numerical fixed-point kernels, SQLite WAL persistence, CLI, and HTTP server
+# execute directly on stock Python 3.11+.

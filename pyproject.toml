@@ -1,0 +1,14 @@
+[build-system]
+requires = []
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "snowgun-opt"
+version = "1.0.0"
+description = "Alpine snowmaking gun nozzle atomization config micro-batch gradient accumulation and batch invariance engine"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

@@ -1,0 +1,59 @@
+{
+  "default_gen": "alpine-gen1",
+  "generations": {
+    "alpine-gen1": {
+      "policy_gen": "alpine-gen1",
+      "window_end_ts": 1765300000,
+      "missing_markers": [-888.0, -777.0],
+      "initial_coeffs": {
+        "wetbulb_c": -0.36,
+        "water_air_ratio": 0.28,
+        "nucleator_mm": 0.22,
+        "plume_throw_m": 0.31
+      },
+      "fallback_means": {
+        "wetbulb_c": -4.5,
+        "water_air_ratio": 0.65,
+        "nucleator_mm": 1.4,
+        "plume_throw_m": 28.0
+      },
+      "learn_step": 0.05,
+      "decay_lambda": 0.01,
+      "guard_rules": {
+        "warn_freeze_mean": 0.40,
+        "block_freeze_mean": 0.65,
+        "dampen_scale": 0.30,
+        "marginal_wb_low": -2.5,
+        "marginal_wb_high": -0.5,
+        "max_marginal_freeze": 0.22
+      }
+    },
+    "alpine-gen2": {
+      "policy_gen": "alpine-gen2",
+      "window_end_ts": 1765300000,
+      "missing_markers": [-888.0, -777.0],
+      "initial_coeffs": {
+        "wetbulb_c": -0.44,
+        "water_air_ratio": 0.24,
+        "nucleator_mm": 0.26,
+        "plume_throw_m": 0.29
+      },
+      "fallback_means": {
+        "wetbulb_c": -3.2,
+        "water_air_ratio": 0.58,
+        "nucleator_mm": 1.25,
+        "plume_throw_m": 30.0
+      },
+      "learn_step": 0.04,
+      "decay_lambda": 0.015,
+      "guard_rules": {
+        "warn_freeze_mean": 0.35,
+        "block_freeze_mean": 0.58,
+        "dampen_scale": 0.25,
+        "marginal_wb_low": -2.2,
+        "marginal_wb_high": -0.4,
+        "max_marginal_freeze": 0.18
+      }
+    }
+  }
+}

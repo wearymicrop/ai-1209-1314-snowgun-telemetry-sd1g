@@ -1,0 +1,11 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "18523:8000"
+    environment:
+      PYTHONPATH: /srv/snowgun/src
+      SNOWGUN_STATE_DB: /tmp/snowgun_opt.sqlite3
+    restart: unless-stopped
